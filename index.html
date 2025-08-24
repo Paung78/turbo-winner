@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>BIGWIN Viewer (Premium Code Prediction + Export)</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 10px; max-width: 980px; margin: auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 8px; border-bottom: 1px solid #ddd; text-align: left; font-size: 14px; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-weight:bold; border:1px solid #ccc; }
+    .pill.big { border-color:#2a9d8f; background-color: rgba(42, 157, 143, 0.1); }
+    .pill.small { border-color:#d90429; background-color: rgba(217, 4, 41, 0.1); }
+    .win  { color:#2a9d8f; font-weight:bold; }
+    .lose { color:#d90429; font-weight:bold; }
+    .muted { color:#666; font-size: 13px; }
+    .header { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; }
+    .box { background:#f7f7f7; border:1px solid #eee; border-radius:10px; padding:10px 12px; margin-top:8px; }
+    .note { font-size: 12px; color:#444; }
+    .toolbar { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+    button { padding:8px 12px; border:1px solid #ddd; border-radius:8px; background:#fff; cursor:pointer; }
+    button:hover { background:#fafafa; }
+    .stat { margin-top:8px; font-size:13px; color:#333; }
+    .rule { font-size: 12px; color:#333; line-height:1.5; }
+    .analysis { margin-top: 15px; padding: 10px; background: #f0f8ff; border-radius: 8px; border-left: 4px solid #4a90e2; }
+    .analysis-title { font-weight: bold; margin-bottom: 8px; color: #2c5282; }
+    .confidence-bar { height: 10px; background: #e9ecef; border-radius: 5px; margin-top: 5px; overflow: hidden; width: 200px; }
+    .confidence-fill { height: 100%; border-radius: 5px; transition: width 0.5s ease; }
+    .confidence-high { background: #2a9d8f; }
+    .confidence-medium { background: #e9c46a; }
+    .confidence-low { background: #e76f51; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h2>BIGWIN Viewer (Premium Code Prediction)</h2>
+    <span class="muted" id="meta">Waiting for broadcaster…</span>
+  </div>
+
+  <div class="box">
+    <div class="rule">
+      <strong>Win/Lose စည်းမျဉ်း</strong><br>
+      • Prediction = <em>BIG</em>, Results = <em>BIG</em> ⇒ <span class="win">Win</span><br>
+      • Prediction = <em>SMALL</em>, Results = <em>SMALL</em> ⇒ <span class="win">Win</span><br>
+      • Prediction = <em>SMALL</em>, Results = <em>BIG</em> ⇒ <span class="lose">Lose</span><br>
+      • Prediction = <em>BIG</em>, Results = <em>SMALL</em> ⇒ <span class="lose">Lose</span>
+    </div>
+  </div>
+
+  <div class="box" id="nextBox" style="display:none">
+    <div><strong>Next Issue:</strong> <span id="nextIssue"></span></div>
+    <div><strong>Next Prediction:</strong>
+      <span id="nextPred" class="pill"></span>
+      <span id="confidence" class="muted"></span>
+      <span class="note">Rule: 0–4 = Small, 5–9 = Big</span>
+    </div>
+    <div id="confidenceBar" class="confidence-bar">
+      <div id="confidenceFill" class="confidence-fill" style="width:0%"></div>
+    </div>
+    <div class="analysis" id="analysisBox" style="display:none">
+      <div class="analysis-title">Prediction Analysis (Based on last premium codes):</div>
+      <div id="analysisContent"></div>
+    </div>
+    <div class="stat" id="statLine"></div>
+    <div class="toolbar">
+      <button id="btnCsv">Download Prediction CSV</button>
+      <button id="btnJson">Download Prediction JSON</button>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Issue</th>
+        <th>Number</th>
+        <th>Premium Code</th>
+        <th>Actual (0–4 Small, 5–9 Big)</th>
+        <th>Predicted</th>
+        <th>Win / Lose</th>
+      </tr>
+    </thead>
+    <tbody id="tbody">
+      <tr><td colspan="6">No data yet</td></tr>
+    </tbody>
+  </table>
+
+  <!-- Firebase compat SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-database-compat.js"></script>
+  <script>
+    // --- Firebase ---
+    const firebaseConfig = {
+      apiKey: "AIzaSyDj6z3O91NnlQ1zVdripiGhqQMsQhR4_ak",
+      authDomain: "ck30-35e97.firebaseapp.com",
+      databaseURL: "https://ck30-35e97-default-rtdb.europe-west1.firebasedatabase.app",
+      projectId: "ck30-35e97",
+      storageBucket: "ck30-35e97.firebasestorage.app",
+      messagingSenderId: "625630152314",
+      appId: "1:625630152314:web:c035009eec389371b51dc3",
+      measurementId: "G-6Z7DYPKHR2"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const ref = db.ref("bigwin/default");
+
+    // --- Helpers (string-based; no BigInt) ---
+    const onlyDigits = (x) => (x ?? "").toString().replace(/\D/g, "");
+    const stripLeadingZeros = (s) => (s.replace(/^0+/, "") || "0");
+
+    function cmpNumStr(a, b) {
+      a = stripLeadingZeros(onlyDigits(a));
+      b = stripLeadingZeros(onlyDigits(b));
+      if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+      if (a === b) return 0;
+      return a < b ? -1 : 1;
+    }
+    function addOneNumStr(s) {
+      s = stripLeadingZeros(onlyDigits(s));
+      let carry = 1, out = "";
+      for (let i = s.length - 1; i >= 0; i--) {
+        const d = s.charCodeAt(i) - 48;
+        const sum = d + carry;
+        out = String(sum % 10) + out;
+        carry = Math.floor(sum / 10);
+      }
+      if (carry) out = "1" + out;
+      return out;
+    }
+
+    const lastDigit = (n) => {
+      const s = (n ?? "").toString().trim();
+      if (!s) return 0;
+      const ch = s[s.length - 1];
+      const d = parseInt(ch, 10);
+      return Number.isNaN(d) ? 0 : d;
+    };
+    const classify = (num) => (lastDigit(num) >= 5 ? "BIG" : "SMALL");
+    const pillClass = (v) => v === "BIG" ? "pill big" : "pill small";
+
+    // Export helpers
+    const downloadFile = (filename, content, mime) => {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      URL.revokeObjectURL(url);
+      a.remove();
+    };
+
+    // Premium-based predictor (works with >=1 code; lowers confidence when <5)
+    const predictFromPremiumCodes = (premiumCodes) => {
+      const clean = (premiumCodes || []).map(p => (p ?? "").toString()).filter(p => p.length > 0);
+      if (clean.length < 1) {
+        return { prediction: "N/A", confidence: 0, analysis: ["No premium code data"] };
+      }
+      const lastCodes = clean.slice(-10);
+
+      let bigCount = 0, smallCount = 0;
+      let bigStreak = 0, smallStreak = 0;
+      let currentStreak = 0, lastType = null;
+      const results = [];
+
+      for (const code of lastCodes) {
+        const type = classify(code);
+        results.push({ code, type });
+        if (type === "BIG") {
+          bigCount++;
+          currentStreak = (lastType === "BIG") ? currentStreak + 1 : 1;
+          bigStreak = Math.max(bigStreak, currentStreak);
+        } else {
+          smallCount++;
+          currentStreak = (lastType === "SMALL") ? currentStreak + 1 : 1;
+          smallStreak = Math.max(smallStreak, currentStreak);
+        }
+        lastType = type;
+      }
+
+      const total = bigCount + smallCount || 1;
+      const bigProbability = bigCount / total;
+      const smallProbability = smallCount / total;
+
+      const last5 = results.slice(-5);
+      const last5Big = last5.filter(r => r.type === "BIG").length;
+      const last5Small = last5.length - last5Big;
+
+      let prediction;
+      let confidence = 0;
+      const reasoning = [];
+
+      if (bigCount > smallCount + 2) { confidence += 0.3; reasoning.push(`BIG occurred more (${bigCount} vs ${smallCount})`); }
+      else if (smallCount > bigCount + 2) { confidence += 0.3; reasoning.push(`SMALL occurred more (${smallCount} vs ${bigCount})`); }
+      else if (bigCount > smallCount) { confidence += 0.2; reasoning.push(`BIG slightly more (${bigCount} vs ${smallCount})`); }
+      else if (smallCount > bigCount) { confidence += 0.2; reasoning.push(`SMALL slightly more (${smallCount} vs ${bigCount})`); }
+      else { reasoning.push("Equal BIG/SMALL"); }
+
+      if (last5.length >= 1) {
+        if (last5Big >= 4) { confidence += 0.25; reasoning.push(`Strong BIG trend (${last5Big}/5)`); }
+        else if (last5Small >= 4) { confidence += 0.25; reasoning.push(`Strong SMALL trend (${last5Small}/5)`); }
+        else if (last5Big > last5Small) { confidence += 0.15; reasoning.push(`BIG trending (${last5Big}/${last5.length})`); }
+        else if (last5Small > last5Big) { confidence += 0.15; reasoning.push(`SMALL trending (${last5Small}/${last5.length})`); }
+      }
+
+      if (bigStreak >= 3) { confidence += 0.2; reasoning.push(`BIG streak ${bigStreak}`); }
+      else if (smallStreak >= 3) { confidence += 0.2; reasoning.push(`SMALL streak ${smallStreak}`); }
+
+      if (results.length >= 2 && results.at(-1).type === results.at(-2).type) {
+        confidence -= 0.1; reasoning.push("Two-in-a-row; possible alternation");
+      }
+
+      if (bigProbability > smallProbability + 0.2) { prediction = "BIG"; confidence += bigProbability * 0.3; }
+      else if (smallProbability > bigProbability + 0.2) { prediction = "SMALL"; confidence += smallProbability * 0.3; }
+      else if (bigProbability > smallProbability) { prediction = "BIG"; confidence += bigProbability * 0.2; }
+      else if (smallProbability > bigProbability) { prediction = "SMALL"; confidence += smallProbability * 0.2; }
+      else {
+        prediction = (results.at(-1).type === "BIG") ? "SMALL" : "BIG";
+        reasoning.push("Equal prob; alternate from last");
+        confidence = Math.max(confidence, 0.4);
+      }
+
+      const dataFactor = Math.min(1, clean.length / 10);
+      const floorFactor = clean.length < 5 ? 0.35 : 0.6;
+      confidence = confidence * Math.max(floorFactor, dataFactor);
+      confidence = Math.max(0.1, Math.min(0.99, confidence));
+
+      if (clean.length < 5) reasoning.push(`Low data (${clean.length}); confidence reduced`);
+      return { prediction, confidence: Math.round(confidence * 100), analysis: reasoning };
+    };
+
+    // ---- NEW: Fallback using Actual history (no premium) ----
+    function fallbackPredictFromActuals(previousItems) {
+      const types = previousItems
+        .map(x => classify(x.number))
+        .filter(Boolean);
+
+      if (types.length === 0) {
+        return { prediction: "SMALL", confidence: 35, why: ["No history; default SMALL"] };
+      }
+
+      // Majority
+      const bigC = types.filter(t => t === "BIG").length;
+      const smallC = types.length - bigC;
+
+      // Recent last 5
+      const last5 = types.slice(-5);
+      const last5Big = last5.filter(t => t === "BIG").length;
+      const last5Small = last5.length - last5Big;
+
+      let pred = "SMALL";
+      let conf = 40;
+      const why = [];
+
+      if (bigC > smallC) { pred = "BIG"; conf += 10; why.push(`Majority BIG (${bigC}/${types.length})`); }
+      else if (smallC > bigC) { pred = "SMALL"; conf += 10; why.push(`Majority SMALL (${smallC}/${types.length})`); }
+      else { why.push("Equal majority"); }
+
+      if (last5Big > last5Small) { pred = "BIG"; conf += 10; why.push(`Recent BIG trend (${last5Big}/${last5.length})`); }
+      else if (last5Small > last5Big) { pred = "SMALL"; conf += 10; why.push(`Recent SMALL trend (${last5Small}/${last5.length})`); }
+
+      conf = Math.max(25, Math.min(75, conf));
+      return { prediction: pred, confidence: conf, why };
+    }
+
+    // State
+    let computedRows = [];
+    let headerInfo = { nextIssue: "", nextPrediction: "", confidence: 0 };
+
+    ref.on("value", (snap) => {
+      try {
+        const v = snap.val();
+        if (!v) return;
+
+        const metaEl = document.getElementById("meta");
+        if (metaEl) {
+          metaEl.textContent = `Server time: ${v.serviceNowTime ?? "N/A"} | Status: ${v.msg ?? "N/A"} (Code ${v.code ?? "N/A"}) | Published: ${v.publishedAt ?? "N/A"}`;
+        }
+
+        // Normalize list
+        let raw = [];
+        if (Array.isArray(v.list)) raw = v.list.filter(Boolean);
+        else if (v.list && typeof v.list === "object") raw = Object.values(v.list);
+
+        let list = raw.map(it => {
+          const issueRaw = it?.issueNumber ?? it?.issue ?? it?.issue_no ?? it?.issueNo ?? "";
+          const issueStr = stripLeadingZeros(onlyDigits(issueRaw));
+          return {
+            issueStr,
+            number: (it?.number ?? it?.result ?? it?.openNumber ?? "").toString(),
+            colour: it?.colour ?? it?.color ?? "",
+            premium: (it?.premium ?? "").toString()
+          };
+        }).filter(it => it.issueStr.length > 0);
+
+        const tbody = document.getElementById("tbody");
+        const nextBox = document.getElementById("nextBox");
+        const analysisBox = document.getElementById("analysisBox");
+        const analysisContent = document.getElementById("analysisContent");
+
+        if (!list.length) {
+          if (tbody) tbody.innerHTML = `<tr><td colspan="6">No data</td></tr>`;
+          if (nextBox) nextBox.style.display = "none";
+          computedRows = [];
+          return;
+        }
+
+        // Sort DESC & compute next issue
+        let maxIssueStr = "0";
+        for (const it of list) if (cmpNumStr(it.issueStr, maxIssueStr) > 0) maxIssueStr = it.issueStr;
+        const nextIssueStr = addOneNumStr(maxIssueStr);
+        list.sort((a, b) => cmpNumStr(b.issueStr, a.issueStr)); // DESC
+
+        // Next prediction (premium-based -> fallback actuals if needed)
+        const allPremium = list.map(x => x.premium).filter(p => p);
+        let nextPredResult = { prediction: "N/A", confidence: 0, analysis: [] };
+        if (allPremium.length >= 1) {
+          nextPredResult = predictFromPremiumCodes(allPremium);
+        }
+        if (nextPredResult.prediction === "N/A") {
+          const fb = fallbackPredictFromActuals(list);
+          nextPredResult = { prediction: fb.prediction, confidence: fb.confidence, analysis: fb.why };
+        }
+
+        headerInfo = {
+          nextIssue: nextIssueStr,
+          nextPrediction: nextPredResult.prediction,
+          confidence: nextPredResult.confidence
+        };
+
+        if (nextBox) nextBox.style.display = "block";
+        const nextIssueEl = document.getElementById("nextIssue");
+        if (nextIssueEl) nextIssueEl.textContent = nextIssueStr;
+        const nextPredEl = document.getElementById("nextPred");
+        if (nextPredEl) {
+          nextPredEl.textContent = nextPredResult.prediction;
+          nextPredEl.className = nextPredResult.prediction === "N/A" ? "pill" : pillClass(nextPredResult.prediction);
+        }
+        const confTxt = document.getElementById("confidence");
+        if (confTxt) confTxt.textContent = nextPredResult.prediction === "N/A" ? "" : `(Confidence: ${nextPredResult.confidence}%)`;
+        const confidenceFill = document.getElementById("confidenceFill");
+        if (confidenceFill) {
+          const w = nextPredResult.prediction === "N/A" ? 0 : nextPredResult.confidence;
+          confidenceFill.style.width = `${w}%`;
+          if (w >= 70) confidenceFill.className = "confidence-fill confidence-high";
+          else if (w >= 50) confidenceFill.className = "confidence-fill confidence-medium";
+          else confidenceFill.className = "confidence-fill confidence-low";
+        }
+        if (analysisBox && analysisContent) {
+          const arr = nextPredResult.analysis || [];
+          if (arr.length) {
+            analysisBox.style.display = "block";
+            analysisContent.innerHTML = arr.map(r => `• ${r}`).join("<br>");
+          } else {
+            analysisBox.style.display = "none";
+            analysisContent.innerHTML = "";
+          }
+        }
+
+        // Table with historical backtest (NEVER N/A now)
+        if (tbody) tbody.innerHTML = "";
+        let win = 0, lose = 0;
+        computedRows = [];
+
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          const previousItems = list.slice(i + 1); // older
+          const previousPremiumCodes = previousItems.map(x => x.premium).filter(p => p);
+
+          const actual = classify(item.number);
+          let predicted = "N/A";
+          let resultText = "N/A";
+          let isWin = null;
+
+          if (previousPremiumCodes.length >= 1) {
+            const hist = predictFromPremiumCodes(previousPremiumCodes);
+            predicted = hist.prediction !== "N/A" ? hist.prediction : "N/A";
+          }
+          if (predicted === "N/A") {
+            // Fallback by actual-history
+            const fb = fallbackPredictFromActuals(previousItems);
+            predicted = fb.prediction;
+          }
+
+          isWin = (predicted === actual);
+          resultText = isWin ? "Win" : "Lose";
+          if (isWin) win++; else lose++;
+
+          computedRows.push({
+            issue: item.issueStr,
+            number: String(item.number),
+            premium: String(item.premium ?? ""),
+            actual,
+            predicted,
+            result: resultText
+          });
+
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${item.issueStr}</td>
+            <td>${item.number}</td>
+            <td>${item.premium ?? ""}</td>
+            <td><span class="${pillClass(actual)}">${actual}</span></td>
+            <td><span class="${pillClass(predicted)}">${predicted}</span></td>
+            <td class="${isWin ? 'win' : 'lose'}">${resultText}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+
+        const statLine = document.getElementById("statLine");
+        if (statLine) {
+          const total = win + lose;
+          const rate = total > 0 ? Math.round((win / total) * 100) : 0;
+          statLine.textContent = `History — Win: ${win}, Lose: ${lose}, Win Rate: ${rate}%`;
+        }
+      } catch (e) {
+        console.error("Render error:", e);
+        const metaEl = document.getElementById("meta");
+        if (metaEl) metaEl.textContent = "Render error occurred. Check console.";
+      }
+    });
+
+    // Export CSV
+    document.getElementById("btnCsv").addEventListener("click", () => {
+      try {
+        const header = `Next Issue,${headerInfo.nextIssue}\nNext Prediction,${headerInfo.nextPrediction}\nConfidence,${headerInfo.confidence}%\n\n`;
+        const cols = ["Issue","Number","Premium Code","Actual","Predicted","Win/Lose"];
+        const rows = computedRows.map(r => [r.issue, r.number, r.premium, r.actual, r.predicted, r.result]
+          .map(x => `"${String(x).replace(/"/g,'""')}"`).join(","));
+        const csv = header + cols.join(",") + "\n" + rows.join("\n");
+        downloadFile(`premium_prediction_${Date.now()}.csv`, csv, "text/csv;charset=utf-8");
+      } catch (e) {
+        console.error("CSV export error:", e);
+      }
+    });
+
+    // Export JSON
+    document.getElementById("btnJson").addEventListener("click", () => {
+      try {
+        const payload = { meta: headerInfo, rows: computedRows };
+        const json = JSON.stringify(payload, null, 2);
+        downloadFile(`premium_prediction_${Date.now()}.json`, json, "application/json;charset=utf-8");
+      } catch (e) {
+        console.error("JSON export error:", e);
+      }
+    });
+  </script>
+</body>
+</html>
